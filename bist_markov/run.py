@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 import numpy as np
@@ -22,6 +23,66 @@ def analyze(ticker: str, years: int = 5, window: int = 20,
     kl = analyze_key_levels(df)
     plan = build_trade_plan(float(close.iloc[-1]), markov, kl)
     return {"ticker": ticker, "df": df, "markov": markov, "key_levels": kl, "plan": plan}
+
+
+def to_payload(result: dict, spark_bars: int = 120) -> dict:
+    """JSON-serilestirilebilir cikti (dashboard API icin)."""
+    df = result["df"]
+    markov = result["markov"]
+    kl = result["key_levels"]
+    plan = result["plan"]
+
+    fired = [
+        {"date": str(idx.date()), "event": col}
+        for idx, row in kl.events.tail(15).iterrows()
+        for col in kl.events.columns if row[col]
+    ]
+    tail = df.tail(spark_bars)
+    spark = [
+        {"date": str(idx.date()), "close": round(float(c), 2)}
+        for idx, c in tail["Close"].items()
+    ]
+    bt = markov.get("backtest")
+    safe = lambda x: None if x is None or not np.isfinite(x) else round(float(x), 4)
+
+    return {
+        "ticker": result["ticker"],
+        "symbol": df.attrs.get("symbol", result["ticker"]),
+        "asof": str(df.index.max().date()),
+        "bars": int(len(df)),
+        "price": round(float(df["Close"].iloc[-1]), 2),
+        "change_pct": round(float(df["Close"].iloc[-1] / df["Close"].iloc[-2] - 1) * 100, 2),
+        "markov": {
+            "matrix": [[round(float(v), 4) for v in row] for row in markov["matrix"]],
+            "stationary": [round(float(v), 4) for v in markov["stationary"]],
+            "forecast": [round(float(v), 4) for v in markov["forecast"]],
+            "forecast_steps": markov["forecast_steps"],
+            "regime": markov["current_regime"],
+            "signal": round(float(markov["signal"]), 4),
+            "backtest": {
+                "sharpe": safe(bt["sharpe"]),
+                "max_drawdown": safe(bt["max_drawdown"]),
+                "n_trades": bt["n_trades"],
+            } if bt else None,
+        },
+        "key_levels": {
+            "atr": safe(kl.atr),
+            "tsi": safe(kl.tsi),
+            "tsi_signal": safe(kl.tsi_signal),
+            "score": round(kl.score, 2),
+            "signal": round(kl.signal, 4),
+            "direction": kl.direction,
+            "events": fired,
+            "zones": [
+                {"top": round(z.top, 2), "bottom": round(z.bottom, 2),
+                 "is_bull": z.is_bull, "kind": z.kind}
+                for z in kl.zones
+            ],
+        },
+        "plan": {k: (None if isinstance(v, float) and not np.isfinite(v) else v)
+                 for k, v in plan.to_dict().items()},
+        "spark": spark,
+    }
 
 
 def _print_report(result: dict) -> None:
@@ -89,7 +150,20 @@ def main() -> int:
     parser.add_argument("--window", type=int, default=20)
     parser.add_argument("--threshold", type=float, default=0.02)
     parser.add_argument("--no-backtest", action="store_true")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+
+    if args.json:
+        payloads, errors = [], []
+        for ticker in args.tickers:
+            try:
+                result = analyze(ticker, years=args.years, window=args.window,
+                                 threshold=args.threshold, backtest=not args.no_backtest)
+                payloads.append(to_payload(result))
+            except Exception as exc:
+                errors.append({"ticker": ticker, "error": str(exc)})
+        print(json.dumps({"results": payloads, "errors": errors}, ensure_ascii=False))
+        return 0
 
     summary = []
     for ticker in args.tickers:

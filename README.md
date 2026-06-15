@@ -9,10 +9,26 @@ Iki sinyal birlesir -> **LONG / SHORT / WAIT** karari + giris, stop, hedef seviy
 
 ## Kullanim
 
+### CLI
+
 ```bash
-pip install -r requirements.txt
-python -m bist_markov.run --tickers XU030F THYAO ASELS --years 5
+uv venv .venv && uv pip install -p .venv -r requirements.txt
+.venv/Scripts/python -m bist_markov.run --tickers XU030F THYAO ASELS --years 5
+.venv/Scripts/python -m bist_markov.run --tickers XU030F --json   # dashboard API formati
 ```
+
+### Web Dashboard (Next.js)
+
+```bash
+cd dashboard
+npm install
+npm run dev    # http://localhost:3010
+```
+
+Dashboard `/api/analyze?ticker=XU030F&backtest=1` uzerinden Python motorunu
+cagirir (repo kokundeki `.venv` gerekli), sonuclari 5 dk onbellekler.
+Icerik: birlesik LONG/SHORT/WAIT karari, islem plani (giris/stop/hedefler),
+Markov gecis matrisi isi haritasi, Key Levels olay akisi, zon bantli fiyat grafigi.
 
 Dashboard entegrasyonu icin tek giris noktasi:
 
