@@ -13,6 +13,7 @@ export interface KLEvent {
 export interface Analysis {
   ticker: string;
   symbol: string;
+  label?: string;
   asof: string;
   bars: number;
   price: number;

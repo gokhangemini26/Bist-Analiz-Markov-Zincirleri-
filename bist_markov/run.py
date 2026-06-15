@@ -48,6 +48,7 @@ def to_payload(result: dict, spark_bars: int = 120) -> dict:
     return {
         "ticker": result["ticker"],
         "symbol": df.attrs.get("symbol", result["ticker"]),
+        "label": df.attrs.get("label", result["ticker"]),
         "asof": str(df.index.max().date()),
         "bars": int(len(df)),
         "price": round(float(df["Close"].iloc[-1]), 2),
@@ -162,7 +163,8 @@ def main() -> int:
                 payloads.append(to_payload(result))
             except Exception as exc:
                 errors.append({"ticker": ticker, "error": str(exc)})
-        print(json.dumps({"results": payloads, "errors": errors}, ensure_ascii=False))
+        out = json.dumps({"results": payloads, "errors": errors}, ensure_ascii=False)
+        sys.stdout.buffer.write((out + "\n").encode("utf-8"))
         return 0
 
     summary = []

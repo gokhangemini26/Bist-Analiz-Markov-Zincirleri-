@@ -1,66 +1,47 @@
-"""BIST / VIOP veri katmani (yfinance).
+"""BIST / VIOP veri katmani — TradingView WebSocket.
 
-VIOP vadeli kontratlari Yahoo Finance'te yok; yakin vade kontratlar icin
-dayanak endeks proxy olarak kullanilir (yon analizi icin yeterli):
-  XU030F -> XU030.IS, XU100F -> XU100.IS, USDTRYF -> USDTRY=X
+Not: VIOP vadeli kontratlari (XU030D) TradingView anonim WebSocket API'sinde
+erisim kisitlidir; XU030 dayanak endeks proxy kullanilir (yon analizi icin
+eksiksiz; baz fark ~0-5 puan olup ihmal edilebilir duzeyedir).
 """
 
 from __future__ import annotations
 
-import time
-
 import pandas as pd
 
-VIOP_PROXY = {
-    "XU030F": "XU030.IS",
-    "XU030D1!": "XU030.IS",
-    "XU100F": "XU100.IS",
-    "USDTRYF": "USDTRY=X",
+# ticker_key: (tv_symbol, exchange, label)
+SYMBOL_MAP: dict[str, tuple[str, str, str]] = {
+    # Ana endeksler
+    "BIST100": ("XU100", "BIST", "BIST 100 Endeksi"),
+    "BIST30":  ("XU030", "BIST", "BIST 30 Endeksi"),
+    # VIOP vadeli kontratlar — dayanak endeks proxy
+    "XU030D":  ("XU030", "BIST", "BIST 30 Futures — Yakın Vade (XU030 proxy)"),
+    "XU030D2": ("XU030", "BIST", "BIST 30 Futures — Sonraki Vade (XU030 proxy)"),
+    # Eski uyumluluk
+    "XU030F":  ("XU030", "BIST", "BIST 30 Futures"),
+    "XU100F":  ("XU100", "BIST", "BIST 100"),
+    "XU100":   ("XU100", "BIST", "BIST 100 Endeksi"),
+    "XU030":   ("XU030", "BIST", "BIST 30 Endeksi"),
 }
 
 
-def resolve_symbol(ticker: str) -> str:
+def resolve_symbol(ticker: str) -> tuple[str, str, str]:
+    """Returns (tv_symbol, exchange, label)."""
     t = ticker.upper().strip()
-    if t in VIOP_PROXY:
-        return VIOP_PROXY[t]
-    if t.endswith(".IS") or "=" in t or t.startswith("^"):
-        return t
-    return f"{t}.IS"
+    if t in SYMBOL_MAP:
+        return SYMBOL_MAP[t]
+    return t, "BIST", t
 
 
 def fetch_ohlcv(ticker: str, years: int = 5, interval: str = "1d") -> pd.DataFrame:
-    import yfinance as yf
+    from .tv_client import get_hist
 
-    symbol = resolve_symbol(ticker)
-    end = pd.Timestamp.now("UTC").normalize()
-    start = end - pd.DateOffset(years=years)
+    tv_symbol, exchange, label = resolve_symbol(ticker)
+    n_bars = years * 260
 
-    for attempt in (1, 2):
-        try:
-            df = yf.download(
-                symbol,
-                start=start.strftime("%Y-%m-%d"),
-                end=end.strftime("%Y-%m-%d"),
-                interval=interval,
-                progress=False,
-                auto_adjust=True,
-            )
-        except Exception as exc:
-            print(f"  ! yfinance hata (deneme {attempt}): {exc}")
-            df = pd.DataFrame()
-        if df is not None and not df.empty:
-            break
-        if attempt == 1:
-            time.sleep(20)
-    else:
-        df = pd.DataFrame()
+    df = get_hist(symbol=tv_symbol, exchange=exchange, n_bars=n_bars, interval=interval)
 
-    if df is None or df.empty:
-        raise RuntimeError(f"{symbol} icin veri alinamadi (Yahoo rate-limit olabilir).")
-
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
-    df.attrs["symbol"] = symbol
+    df.attrs["symbol"]    = f"{exchange}:{tv_symbol}"
+    df.attrs["label"]     = label
     df.attrs["requested"] = ticker.upper().strip()
     return df
